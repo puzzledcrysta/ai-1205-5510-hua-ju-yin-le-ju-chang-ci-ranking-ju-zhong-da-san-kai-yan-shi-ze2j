@@ -1,0 +1,41 @@
+{
+  "policy_id": "city_stage_main",
+  "version_id": 1,
+  "feature_weights": {
+    "historical_cvr": 1.35,
+    "cast_popularity": 0.65,
+    "seat_scarcity": 0.90,
+    "price_fit": 0.70,
+    "venue_rating": 0.45,
+    "distance_penalty": -0.55
+  },
+  "ips_propensity_floor": 0.08,
+  "calibration_temperature": 1.25,
+  "ood_entropy_ceiling": 1.85,
+  "min_confidence_floor": 0.14,
+  "curtain_decay": {
+    "half_life_hours": 18.0,
+    "urgent_window_hours": 6.0,
+    "urgent_boost": 0.42,
+    "min_remaining_seats": 1
+  },
+  "genre_window": {
+    "window_size": 4,
+    "max_per_genre_in_window": 2,
+    "rule_priorities": {
+      "sold_out_veto": 100,
+      "curtain_urgent_lock": 80,
+      "genre_window_cap": 60,
+      "venue_repeat_damp": 40
+    }
+  },
+  "venue_quota": {
+    "total_slots": 10,
+    "venue_shares": {
+      "grand_theatre": 0.35,
+      "black_box_hub": 0.25,
+      "musical_hall": 0.25,
+      "chamber_stage": 0.15
+    }
+  }
+}

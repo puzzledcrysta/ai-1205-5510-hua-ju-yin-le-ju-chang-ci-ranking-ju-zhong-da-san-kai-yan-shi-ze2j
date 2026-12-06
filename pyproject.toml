@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = ""
+
+[project]
+name = "theater-stage-rank"
+version = "0.1.0"
+description = "Stage performance ranking, CVR calibration, curtain countdown decay, and genre/venue diversification engine."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+theater-stage-rank = "theater_stage_rank.cli:main"

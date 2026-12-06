@@ -1,0 +1,73 @@
+{
+  "request_id": "req-stage-degraded-909",
+  "now_ts": 1733400000,
+  "city": "shanghai",
+  "top_k": 5,
+  "relevant_show_ids": [],
+  "shows": [
+    {
+      "show_id": "show_expired_boundary",
+      "title": "Boundary Exact Curtain",
+      "genre": "drama",
+      "venue_type": "grand_theatre",
+      "venue_id": "v_grand_a",
+      "curtain_ts": 1733400000,
+      "remaining_seats": 25,
+      "total_seats": 500,
+      "exposure_pos": 1,
+      "historical_cvr": 0.45,
+      "cast_popularity": 0.95,
+      "price_fit": 0.90,
+      "venue_rating": 0.95,
+      "distance_km": 1.0
+    },
+    {
+      "show_id": "show_sold_out",
+      "title": "Sold Out Encore",
+      "genre": "musical",
+      "venue_type": "musical_hall",
+      "venue_id": "v_lyceum",
+      "curtain_ts": 1733414400,
+      "remaining_seats": 0,
+      "total_seats": 400,
+      "exposure_pos": 2,
+      "historical_cvr": 0.50,
+      "cast_popularity": 0.99,
+      "price_fit": 0.80,
+      "venue_rating": 0.95,
+      "distance_km": 2.0
+    },
+    {
+      "show_id": "show_ood_spike",
+      "title": "Anomalous Extreme Logit Show",
+      "genre": "experimental",
+      "venue_type": "black_box_hub",
+      "venue_id": "v_box_99",
+      "curtain_ts": 1733418000,
+      "remaining_seats": 8,
+      "total_seats": 100,
+      "exposure_pos": 1,
+      "historical_cvr": 120.0,
+      "cast_popularity": 95.0,
+      "price_fit": -40.0,
+      "venue_rating": 0.50,
+      "distance_km": 0.5
+    },
+    {
+      "show_id": "show_valid_backup",
+      "title": "Late Chamber Quartet",
+      "genre": "chamber_drama",
+      "venue_type": "chamber_stage",
+      "venue_id": "v_chamber_1",
+      "curtain_ts": 1733428800,
+      "remaining_seats": 15,
+      "total_seats": 150,
+      "exposure_pos": 3,
+      "historical_cvr": 0.19,
+      "cast_popularity": 0.71,
+      "price_fit": 0.80,
+      "venue_rating": 0.84,
+      "distance_km": 3.0
+    }
+  ]
+}

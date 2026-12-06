@@ -1,0 +1,17 @@
+{
+  "calibration_batch_id": "cal-stage-2024w49",
+  "samples": [
+    {"logits": [2.8, 1.1, 0.4], "label_idx": 0},
+    {"logits": [2.4, 2.1, 0.2], "label_idx": 1},
+    {"logits": [0.9, 2.7, 0.6], "label_idx": 1},
+    {"logits": [3.5, 0.3, 0.1], "label_idx": 0},
+    {"logits": [0.4, 0.5, 2.9], "label_idx": 2},
+    {"logits": [2.2, 1.9, 1.7], "label_idx": 1},
+    {"logits": [1.8, 1.6, 0.5], "label_idx": 0},
+    {"logits": [0.2, 3.1, 0.8], "label_idx": 1},
+    {"logits": [0.7, 0.8, 2.5], "label_idx": 2},
+    {"logits": [3.9, 1.2, 0.3], "label_idx": 0},
+    {"logits": [1.5, 1.4, 1.2], "label_idx": 2},
+    {"logits": [2.6, 2.4, 0.3], "label_idx": 0}
+  ]
+}

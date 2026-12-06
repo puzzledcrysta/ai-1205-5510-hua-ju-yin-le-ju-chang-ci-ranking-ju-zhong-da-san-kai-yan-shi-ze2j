@@ -1,0 +1,14 @@
+services:
+  theater-stage-rank:
+    build: .
+    ports:
+      - "${PORT:-18510}:8000"
+    environment:
+      PYTHONPATH: /app/src
+      THEATER_RANK_DB: /app/data/stage_rank.db
+      THEATER_RANK_SNAPSHOT: /app/data/stage_policy_snapshot.json
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
