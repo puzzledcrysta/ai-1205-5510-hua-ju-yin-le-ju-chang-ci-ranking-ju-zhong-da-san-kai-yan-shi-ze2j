@@ -12,7 +12,12 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from theater_stage_rank import TheaterStagePipeline, default_config_path
-from theater_stage_rank.core.stage_ledger import InvalidShowInputError, StalePolicyRevisionError
+from theater_stage_rank.core.stage_ledger import (
+    CityQuotaIncompatibleError,
+    InvalidShowInputError,
+    StalePolicyRevisionError,
+)
+from theater_stage_rank.stage_policy_store.capacity import normalize_venue_capacity
 
 
 ROUTE_TABLE: dict[tuple[str, str], str] = {
@@ -24,6 +29,8 @@ ROUTE_TABLE: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/policy/publish"): "handle_publish_policy",
     ("POST", "/api/v1/policy/rollback"): "handle_rollback_policy",
     ("GET", "/api/v1/policy/history"): "handle_policy_history",
+    ("POST", "/api/v1/policy/city/provision"): "handle_provision_city_policy",
+    ("GET", "/api/v1/policy/city/capacity"): "handle_city_capacity_check",
     ("GET", "/api/v1/audit/events"): "handle_audit_events",
 }
 
@@ -74,6 +81,17 @@ class TheaterRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, result)
         except StalePolicyRevisionError as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": "stale_policy_revision", "detail": str(exc)})
+        except CityQuotaIncompatibleError as exc:
+            self._send_json(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                {
+                    "error": "city_quota_incompatible",
+                    "policy_id": exc.policy_id,
+                    "detail": str(exc),
+                    "missing_venue_types": list(exc.missing_venue_types),
+                    "capacity_shortfalls": list(exc.capacity_shortfalls),
+                },
+            )
         except (InvalidShowInputError, ValueError, KeyError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_request", "detail": str(exc)})
 
@@ -96,7 +114,12 @@ class TheaterRequestHandler(BaseHTTPRequestHandler):
 
     def handle_rank_shows(self, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
         policy_id = str(body.get("policy_id", "city_stage_main"))
-        result = self.server.pipeline.rank_pool(body, policy_id=policy_id)
+        capacity = None
+        for key in ("city_venue_capacity", "venue_capacity", "venue_capacities", "venue_composition", "city_venues", "venues"):
+            if key in body:
+                capacity = body[key]
+                break
+        result = self.server.pipeline.rank_pool(body, policy_id=policy_id, city_venue_capacity=capacity)
         return HTTPStatus.OK, result
 
     def handle_calibrate_cvr(self, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
@@ -108,7 +131,15 @@ class TheaterRequestHandler(BaseHTTPRequestHandler):
     def handle_get_policy(self, query: dict[str, list[str]], **_: Any) -> tuple[int, dict[str, Any]]:
         policy_id = query.get("policy_id", ["city_stage_main"])[0]
         snap = self.server.pipeline.policy_store.current_policy(policy_id)
-        return HTTPStatus.OK, {"config_hash": snap.config_hash, **snap.to_payload()}
+        payload = {"config_hash": snap.config_hash, **snap.to_payload()}
+        if "readback" in query and query["readback"][0].lower() in {"1", "true", "yes"}:
+            payload["snapshot_readback"] = self.server.pipeline.policy_store.read_back_snapshot(policy_id)
+        return HTTPStatus.OK, payload
+
+    def handle_policy_history(self, query: dict[str, list[str]], **_: Any) -> tuple[int, dict[str, Any]]:
+        policy_id = query.get("policy_id", ["city_stage_main"])[0]
+        history = [asdict(item) for item in self.server.pipeline.policy_store.revision_history(policy_id)]
+        return HTTPStatus.OK, {"policy_id": policy_id, "revisions": history}
 
     def handle_publish_policy(self, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
         policy_id = str(body.get("policy_id", "city_stage_main"))
@@ -121,7 +152,11 @@ class TheaterRequestHandler(BaseHTTPRequestHandler):
             expected_version=expected_version,
             operator_note=note,
         )
-        return HTTPStatus.OK, {"config_hash": snap.config_hash, **snap.to_payload()}
+        return HTTPStatus.OK, {
+            "config_hash": snap.config_hash,
+            **snap.to_payload(),
+            "snapshot_readback": self.server.pipeline.policy_store.read_back_snapshot(policy_id),
+        }
 
     def handle_rollback_policy(self, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
         policy_id = str(body.get("policy_id", "city_stage_main"))
@@ -132,12 +167,52 @@ class TheaterRequestHandler(BaseHTTPRequestHandler):
             target_version=target_version,
             expected_active_version=expected_active,
         )
-        return HTTPStatus.OK, {"config_hash": snap.config_hash, **snap.to_payload()}
+        return HTTPStatus.OK, {
+            "config_hash": snap.config_hash,
+            **snap.to_payload(),
+            "snapshot_readback": self.server.pipeline.policy_store.read_back_snapshot(policy_id),
+        }
 
-    def handle_policy_history(self, query: dict[str, list[str]], **_: Any) -> tuple[int, dict[str, Any]]:
-        policy_id = query.get("policy_id", ["city_stage_main"])[0]
-        history = [asdict(item) for item in self.server.pipeline.policy_store.revision_history(policy_id)]
-        return HTTPStatus.OK, {"policy_id": policy_id, "revisions": history}
+    def handle_provision_city_policy(self, body: dict[str, Any], **_: Any) -> tuple[int, dict[str, Any]]:
+        city_policy_id = str(body.get("city_policy_id") or body.get("policy_id") or "")
+        if not city_policy_id:
+            raise InvalidShowInputError("city_policy_id is required")
+        source_policy_id = body.get("source_policy_id") or self.server.pipeline.policy_store.main_policy_id
+        capacity_raw = None
+        for key in ("city_venue_capacity", "venue_capacity", "venue_capacities", "venue_composition", "city_venues", "venues"):
+            if key in body:
+                capacity_raw = body[key]
+                break
+        expected_version = int(body.get("expected_version", 0))
+        note = str(body.get("operator_note", "city_go_live_inherited"))
+        snap, decision = self.server.pipeline.policy_store.provision_city_policy(
+            city_policy_id=city_policy_id,
+            city_venue_capacity=capacity_raw,
+            source_policy_id=str(source_policy_id),
+            expected_version=expected_version,
+            operator_note=note,
+        )
+        return HTTPStatus.CREATED, {
+            "status": "live",
+            "config_hash": snap.config_hash,
+            **snap.to_payload(),
+            "capacity_decision": decision.to_payload(),
+            "snapshot_readback": self.server.pipeline.policy_store.read_back_snapshot(city_policy_id),
+        }
+
+    def handle_city_capacity_check(self, query: dict[str, list[str]], **_: Any) -> tuple[int, dict[str, Any]]:
+        city_policy_id = query.get("city_policy_id", ["city_stage_new"])[0]
+        source_policy_id = query.get("source_policy_id", [self.server.pipeline.policy_store.main_policy_id])[0]
+        raw_capacity = query.get("venue_capacity", query.get("capacity", [None]))[0]
+        if raw_capacity is None:
+            raise InvalidShowInputError("venue_capacity query parameter is required")
+        capacity = normalize_venue_capacity(json.loads(raw_capacity))
+        decision = self.server.pipeline.policy_store.evaluate_city_capacity(
+            city_policy_id=city_policy_id,
+            city_venue_capacity=capacity,
+            source_policy_id=source_policy_id,
+        )
+        return HTTPStatus.OK, {"capacity_decision": decision.to_payload()}
 
     def handle_audit_events(self, query: dict[str, list[str]], **_: Any) -> tuple[int, dict[str, Any]]:
         limit = int(query.get("limit", ["20"])[0])

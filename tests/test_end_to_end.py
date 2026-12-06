@@ -181,6 +181,93 @@ class TestEndToEndTheaterStageRank(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_http_city_go_live_capacity_gate_pin_and_readback(self) -> None:
+        srv = create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=self.root / "http_city.db",
+            snapshot_path=self.root / "http_city_snap.json",
+        )
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def call(method: str, path: str, body: dict | None = None):
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                headers = {"Content-Type": "application/json"} if body is not None else {}
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=method)
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            def call_error(method: str, path: str, body: dict | None = None):
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                headers = {"Content-Type": "application/json"} if body is not None else {}
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=method)
+                try:
+                    urllib.request.urlopen(req, timeout=5)
+                except urllib.error.HTTPError as exc:
+                    payload = json.loads(exc.read().decode("utf-8"))
+                    exc.close()
+                    return exc.code, payload
+                raise AssertionError("expected HTTP error")
+
+            capable = {"grand_theatre": 4, "black_box_hub": 3, "musical_hall": 2, "chamber_stage": 1}
+            st, live = call(
+                "POST",
+                "/api/v1/policy/city/provision",
+                {"city_policy_id": "city_stage_beijing", "city_venue_capacity": capable},
+            )
+            self.assertEqual(st, 201)
+            self.assertEqual(live["policy_id"], "city_stage_beijing")
+            self.assertEqual(live["origin_policy_id"], "city_stage_main")
+            self.assertEqual(live["snapshot_readback"]["config_hash"], live["config_hash"])
+
+            st, blocked = call_error(
+                "POST",
+                "/api/v1/policy/city/provision",
+                {"city_policy_id": "city_stage_small", "city_venue_capacity": {"grand_theatre": 1}},
+            )
+            self.assertEqual(st, 422)
+            self.assertEqual(blocked["error"], "city_quota_incompatible")
+
+            st, history = call("GET", "/api/v1/policy/history?policy_id=city_stage_small")
+            self.assertEqual(st, 200)
+            self.assertEqual(history["revisions"], [])
+
+            # After go-live, publish a main change and confirm the city stays pinned.
+            st, _ = call(
+                "POST",
+                "/api/v1/policy/publish",
+                {"policy_id": "city_stage_main", "expected_version": 1, "updates": {"calibration_temperature": 1.7}},
+            )
+            self.assertEqual(st, 200)
+            st, bj = call("GET", "/api/v1/policy/current?policy_id=city_stage_beijing&readback=1")
+            self.assertEqual(st, 200)
+            self.assertEqual(bj["origin_version_id"], 1)
+            self.assertEqual(bj["config_hash"], live["config_hash"])
+            self.assertEqual(bj["snapshot_readback"]["version_id"], 1)
+
+            # Rollback the main city, then republish from the active revision.
+            st, rolled = call(
+                "POST",
+                "/api/v1/policy/rollback",
+                {"policy_id": "city_stage_main", "target_version": 1, "expected_active_version": 2},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(rolled["snapshot_readback"]["version_id"], 1)
+            st, republished = call(
+                "POST",
+                "/api/v1/policy/publish",
+                {"policy_id": "city_stage_main", "expected_version": 1, "updates": {"calibration_temperature": 1.4}},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(republished["version_id"], 3)
+            self.assertEqual(republished["calibration_temperature"], 1.4)
+            self.assertEqual(republished["snapshot_readback"]["config_hash"], republished["config_hash"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

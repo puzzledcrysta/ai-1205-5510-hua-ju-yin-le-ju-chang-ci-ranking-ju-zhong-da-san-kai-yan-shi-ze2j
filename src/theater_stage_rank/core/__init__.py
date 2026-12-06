@@ -1,4 +1,5 @@
 from theater_stage_rank.core.stage_ledger import (
+    CityQuotaIncompatibleError,
     InvalidShowInputError,
     StageLedgerDB,
     StageRankError,
@@ -9,6 +10,7 @@ from theater_stage_rank.core.stage_ledger import (
 )
 
 __all__ = [
+    "CityQuotaIncompatibleError",
     "InvalidShowInputError",
     "StageLedgerDB",
     "StageRankError",

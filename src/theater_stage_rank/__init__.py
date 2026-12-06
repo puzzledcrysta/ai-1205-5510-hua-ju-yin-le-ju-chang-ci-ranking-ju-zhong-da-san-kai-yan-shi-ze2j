@@ -5,7 +5,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from theater_stage_rank.core.stage_ledger import StageLedgerDB, read_json_file
+from theater_stage_rank.core.stage_ledger import (
+    CityQuotaIncompatibleError,
+    InvalidShowInputError,
+    StageLedgerDB,
+    read_json_file,
+)
 from theater_stage_rank.curtain_decay_model.service import CurtainDecayModelService
 from theater_stage_rank.curtain_rank_audit.service import CurtainRankAuditService
 from theater_stage_rank.genre_window_diversify.service import GenreWindowDiversifyService
@@ -58,13 +63,57 @@ class TheaterStagePipeline:
             }
         )
 
+    def _resolve_city_policy(
+        self,
+        policy_id: str,
+        city_venue_capacity: Any,
+        payload: dict[str, Any],
+    ) -> tuple[StagePolicySnapshot, dict[str, Any] | None]:
+        """Resolve the policy for a city, adjudicating go-live when it has no local revision.
+
+        With no local revision the city may reuse the main city's active policy only
+        when its theatre composition can carry the inherited quota. The inherited
+        snapshot pins the source version and hash at provision time, so later main
+        city revisions never bleed into this city. Otherwise go-live is blocked.
+        """
+
+        existing = self.policy_store.try_current_policy(policy_id)
+        if existing is not None:
+            return existing, None
+
+        if policy_id == self.policy_store.main_policy_id:
+            raise InvalidShowInputError(f"Main city policy {policy_id} is not bootstrapped")
+
+        raw_capacity = city_venue_capacity
+        if raw_capacity is None:
+            for key in ("city_venue_capacity", "venue_capacity", "venue_capacities", "venue_composition", "city_venues", "venues"):
+                if key in payload:
+                    raw_capacity = payload[key]
+                    break
+        if raw_capacity is None:
+            raise CityQuotaIncompatibleError(
+                f"City {policy_id} has no local policy and no venue composition to adjudicate go-live",
+                policy_id=policy_id,
+                missing_venue_types=(),
+                capacity_shortfalls=(),
+            )
+        snapshot, decision = self.policy_store.provision_city_policy(
+            city_policy_id=policy_id,
+            city_venue_capacity=raw_capacity,
+            source_policy_id=self.policy_store.main_policy_id,
+            expected_version=0,
+            operator_note="auto_go_live_inherited",
+        )
+        return snapshot, decision.to_payload()
+
     def rank_pool(
         self,
         payload: dict[str, Any],
         policy_id: str = "city_stage_main",
         persist_audit: bool = True,
+        city_venue_capacity: Any = None,
     ) -> dict[str, Any]:
-        policy = self.policy_store.current_policy(policy_id)
+        policy, capacity_decision = self._resolve_city_policy(policy_id, city_venue_capacity, payload)
         request_id = str(payload.get("request_id", "req-stage-adhoc"))
         now_ts = int(payload.get("now_ts", 0))
         top_k = int(payload.get("top_k", policy.venue_quota.total_slots))
@@ -123,6 +172,11 @@ class TheaterStagePipeline:
             "policy_id": policy.policy_id,
             "version_id": policy.version_id,
             "config_hash": policy.config_hash,
+            "origin_policy_id": policy.origin_policy_id,
+            "origin_version_id": policy.origin_version_id,
+            "origin_config_hash": policy.origin_config_hash,
+            "inherited_from_other_city": policy.inherited_from_other_city,
+            "capacity_decision": capacity_decision,
             "audit_id": audit_id,
             "ranked_shows": ranked_view,
             "excluded_shows": excluded_view,

@@ -85,9 +85,16 @@ class StagePolicySnapshot:
     curtain_decay: CurtainDecayConfig
     genre_window: GenreWindowConfig
     venue_quota: VenueQuotaConfig
+    origin_policy_id: str = ""
+    origin_version_id: int = 0
+    origin_config_hash: str = ""
+
+    @property
+    def inherited_from_other_city(self) -> bool:
+        return bool(self.origin_policy_id) and self.origin_policy_id != self.policy_id
 
     def to_payload(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "policy_id": self.policy_id,
             "version_id": self.version_id,
             "feature_weights": dict(sorted(self.feature_weights.items())),
@@ -99,6 +106,11 @@ class StagePolicySnapshot:
             "genre_window": self.genre_window.to_dict(),
             "venue_quota": self.venue_quota.to_dict(),
         }
+        if self.origin_policy_id:
+            payload["origin_policy_id"] = self.origin_policy_id
+            payload["origin_version_id"] = self.origin_version_id
+            payload["origin_config_hash"] = self.origin_config_hash
+        return payload
 
 
 @dataclass(frozen=True)
@@ -109,3 +121,36 @@ class PolicyRevisionMeta:
     operator_note: str
     is_active: bool
     created_at: int
+    origin_policy_id: str = ""
+    origin_version_id: int = 0
+    origin_config_hash: str = ""
+
+
+@dataclass(frozen=True)
+class CityCapacityDecision:
+    """Verdict on whether a new city's theatre mix can carry the source city's quota."""
+
+    city_policy_id: str
+    source_policy_id: str
+    source_version_id: int
+    source_config_hash: str
+    compatible: bool
+    required_allocations: dict[str, int]
+    available_capacity: dict[str, int]
+    missing_venue_types: tuple[str, ...]
+    capacity_shortfalls: tuple[str, ...]
+    reason: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "city_policy_id": self.city_policy_id,
+            "source_policy_id": self.source_policy_id,
+            "source_version_id": self.source_version_id,
+            "source_config_hash": self.source_config_hash,
+            "compatible": self.compatible,
+            "required_allocations": dict(sorted(self.required_allocations.items())),
+            "available_capacity": dict(sorted(self.available_capacity.items())),
+            "missing_venue_types": list(self.missing_venue_types),
+            "capacity_shortfalls": list(self.capacity_shortfalls),
+            "reason": self.reason,
+        }

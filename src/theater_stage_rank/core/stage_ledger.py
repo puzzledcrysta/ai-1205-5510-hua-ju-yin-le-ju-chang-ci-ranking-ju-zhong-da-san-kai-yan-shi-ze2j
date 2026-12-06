@@ -21,6 +21,23 @@ class InvalidShowInputError(StageRankError):
     """Raised when candidate show records violate structural constraints."""
 
 
+class CityQuotaIncompatibleError(StageRankError):
+    """Raised when a new city's venue composition cannot carry the city policy quota."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        policy_id: str = "",
+        missing_venue_types: tuple[str, ...] = (),
+        capacity_shortfalls: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.policy_id = policy_id
+        self.missing_venue_types = missing_venue_types
+        self.capacity_shortfalls = capacity_shortfalls
+
+
 def compute_digest(payload: Any) -> str:
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -101,6 +118,16 @@ class StageLedgerDB:
                     );
                     """
                 )
+                revision_columns = {
+                    str(row[1]) for row in conn.execute("PRAGMA table_info(stage_policy_revisions);").fetchall()
+                }
+                for column, ddl in (
+                    ("origin_policy_id", "TEXT NOT NULL DEFAULT ''"),
+                    ("origin_version_id", "INTEGER NOT NULL DEFAULT 0"),
+                    ("origin_config_hash", "TEXT NOT NULL DEFAULT ''"),
+                ):
+                    if column not in revision_columns:
+                        conn.execute(f"ALTER TABLE stage_policy_revisions ADD COLUMN {column} {ddl};")
                 conn.execute("COMMIT;")
             except Exception:
                 conn.execute("ROLLBACK;")

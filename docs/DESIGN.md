@@ -19,7 +19,8 @@
 | 开演倒计时衰减模型 | 半开区间 `[now_ts, curtain_ts)` 过滤已开演/售罄场次并计算临开演加权衰减 | 模块门面 `service.py` | `src/theater_stage_rank/curtain_decay_model/contracts.py` `src/theater_stage_rank/curtain_decay_model/countdown_decay.py` `src/theater_stage_rank/curtain_decay_model/service.py` | `tests/test_curtain_decay_model.py` |
 | 剧种滑动窗打散引擎 | 基于滑动窗限制同剧种密度，并通过显式优先级排序解决多规则冲突 | 模块门面 `service.py` | `src/theater_stage_rank/genre_window_diversify/contracts.py` `src/theater_stage_rank/genre_window_diversify/sliding_diversifier.py` `src/theater_stage_rank/genre_window_diversify/service.py` | `tests/test_genre_window_diversify.py` |
 | 场馆配额最大余额均衡 | 采用 Hamilton 最大余额法分配不同场馆类别槽位并保证整数配额严格守恒 | 模块门面 `service.py` | `src/theater_stage_rank/venue_quota_balancer/contracts.py` `src/theater_stage_rank/venue_quota_balancer/largest_remainder.py` `src/theater_stage_rank/venue_quota_balancer/service.py` | `tests/test_venue_quota_balancer.py` |
-| 策略版本持久化台账 | SQLite WAL + `BEGIN IMMEDIATE` 乐观锁发布/回滚策略并广播 SHA-256 `config_hash` | 模块门面 `service.py` | `src/theater_stage_rank/stage_policy_store/contracts.py` `src/theater_stage_rank/stage_policy_store/policy_journal.py` `src/theater_stage_rank/stage_policy_store/service.py` | `tests/test_stage_policy_store.py` |
+| 策略版本持久化台账 | SQLite WAL + `BEGIN IMMEDIATE` 乐观锁发布/回滚策略并广播 SHA-256 `config_hash` | 模块门面 `service.py` | `src/theater_stage_rank/stage_policy_store/contracts.py` `src/theater_stage_rank/stage_policy_store/capacity.py` `src/theater_stage_rank/stage_policy_store/policy_journal.py` `src/theater_stage_rank/stage_policy_store/service.py` | `tests/test_stage_policy_store.py` |
+| 多城策略开售与承接裁定 | 新城剧场构成对主城配额的 Hamilton 承压裁定、固化继承来源版本与哈希、分城快照隔离 | 模块门面 `service.py` | `src/theater_stage_rank/stage_policy_store/capacity.py` `src/theater_stage_rank/stage_policy_store/policy_journal.py` `src/theater_stage_rank/stage_policy_store/service.py` | `tests/test_multi_city_policy.py` |
 | 重排评估与审计追踪 | 统计 NDCG@K、MRR 与剧种熵，防护零相关/空候选集除零边界并落库审计 | 模块门面 `service.py` | `src/theater_stage_rank/curtain_rank_audit/contracts.py` `src/theater_stage_rank/curtain_rank_audit/metrics_reconciler.py` `src/theater_stage_rank/curtain_rank_audit/service.py` | `tests/test_curtain_rank_audit.py` |
 
 ## 3. 边界条件与可靠性设计
@@ -42,6 +43,17 @@
 - 配额守恒：`QuotaAllocationPlan.allocated_sum == total_slots` 对任意非负整数槽位恒成立。
 - 批不变性：单条打分与混批打分 `raw_logit` 及 `calibrated_cvr` 绝对差 `< 1e-9`。
 - 状态传播：`stage_policy_store` 发布或回滚版本后生成新 `config_hash`，同步触发 `curtain_decay_model`、`genre_window_diversify`、`venue_quota_balancer` 缓存失效计数递增，并在 `curtain_rank_audit` 留痕。
+- 多城隔离：每个 `policy_id` 的版本序列、激活标记、`config_hash` 与原子快照文件相互独立；新城沿用主城后其 `origin_policy_id` / `origin_version_id` / `origin_config_hash` 固定为开售时点的主城激活版本。
+- 开售裁定守恒：`CityCapacityDecision.compatible` 当且仅当主城 Hamilton 配额中每个正配额场馆类型在新城可承接槽位 `>=` 所需槽位；裁定与开售写入同一事务，不可承接时不产生任何新城修订。
+
+## 4.1 多城开售 / 回滚 / 并发更新时序
+
+1. 调用方提交新城 `city_policy_id` 与剧场构成（`venue_type -> 可承接槽位数`）。
+2. `evaluate_city_capacity` 以主城**当前激活**修订的 `venue_quota` 计算整数配额并逐类比对新城容量。
+3. 可承接：`BEGIN IMMEDIATE` 内读取主城激活修订，固化 `origin_*`，写新城 v1 修订并提交，随后在文件锁内重读激活行、原子替换该城快照文件。
+4. 不可承接：抛出 `CityQuotaIncompatibleError`，事务回滚，新城无任何修订/快照残留。
+5. 回滚后再发：发布以激活修订为基座，版本号 = 该城最新版本 + 1；`expected_version` 允许为激活版本或最新版本，其余判过期（HTTP 409）。
+6. 并发多城：各城事务与快照文件互不共享写路径，主城后续变更不回流到已固定来源的新城。
 
 ## 5. 运行边界与非目标范围
 

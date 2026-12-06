@@ -140,6 +140,77 @@ def handle_inspect_audit(args: argparse.Namespace) -> int:
             tmp_dir.cleanup()
 
 
+def handle_provision_city(args: argparse.Namespace) -> int:
+    pipe, tmp_dir = _with_pipeline(args.db, args.snapshot, args.config)
+    try:
+        capacity = read_json_file(args.capacity_file) if args.capacity_file else None
+        if capacity is None and args.venue_capacity is not None:
+            capacity = json.loads(args.venue_capacity)
+        snapshot, decision = pipe.policy_store.provision_city_policy(
+            city_policy_id=args.city_policy_id,
+            city_venue_capacity=capacity,
+            source_policy_id=args.source_policy_id or pipe.policy_store.main_policy_id,
+            expected_version=args.expected_version,
+            operator_note=args.note,
+        )
+        _emit(
+            {
+                "status": "live",
+                "policy_id": snapshot.policy_id,
+                "version_id": snapshot.version_id,
+                "config_hash": snapshot.config_hash,
+                "origin_policy_id": snapshot.origin_policy_id,
+                "origin_version_id": snapshot.origin_version_id,
+                "origin_config_hash": snapshot.origin_config_hash,
+                "snapshot_readback": pipe.policy_store.read_back_snapshot(snapshot.policy_id),
+                "capacity_decision": decision.to_payload(),
+            }
+        )
+        return 0
+    finally:
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+
+def handle_city_capacity(args: argparse.Namespace) -> int:
+    pipe, tmp_dir = _with_pipeline(args.db, args.snapshot, args.config)
+    try:
+        capacity = read_json_file(args.capacity_file) if args.capacity_file else json.loads(args.venue_capacity)
+        decision = pipe.policy_store.evaluate_city_capacity(
+            city_policy_id=args.city_policy_id,
+            city_venue_capacity=capacity,
+            source_policy_id=args.source_policy_id or pipe.policy_store.main_policy_id,
+        )
+        _emit({"capacity_decision": decision.to_payload()})
+        return 0
+    finally:
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+
+def handle_inspect_policy(args: argparse.Namespace) -> int:
+    pipe, tmp_dir = _with_pipeline(args.db, args.snapshot, args.config)
+    try:
+        snapshot = pipe.policy_store.current_policy(args.policy_id)
+        _emit(
+            {
+                "policy_id": snapshot.policy_id,
+                "version_id": snapshot.version_id,
+                "config_hash": snapshot.config_hash,
+                "origin_policy_id": snapshot.origin_policy_id,
+                "origin_version_id": snapshot.origin_version_id,
+                "origin_config_hash": snapshot.origin_config_hash,
+                "snapshot_path": str(pipe.policy_store.snapshot_path_for(args.policy_id)),
+                "snapshot_readback": pipe.policy_store.read_back_snapshot(args.policy_id),
+                "revisions": [asdict(item) for item in pipe.policy_store.revision_history(args.policy_id)],
+            }
+        )
+        return 0
+    finally:
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="theater-stage-rank", description="Theater stage ranking & diversification CLI")
     parser.add_argument("--db", default=None, help="Path to SQLite WAL database")
@@ -169,6 +240,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--policy-id", default="city_stage_main")
     p_audit.add_argument("--limit", type=int, default=10)
     p_audit.set_defaults(handler=handle_inspect_audit)
+
+    p_inspect = sub.add_parser("inspect-policy", help="Inspect active policy, read-back snapshot, and history")
+    p_inspect.add_argument("--policy-id", default="city_stage_main")
+    p_inspect.set_defaults(handler=handle_inspect_policy)
+
+    p_prov = sub.add_parser("provision-city", help="Open sales for a new city, inheriting the source policy when capacity allows")
+    p_prov.add_argument("--city-policy-id", required=True)
+    p_prov.add_argument("--source-policy-id", default=None)
+    p_prov.add_argument("--capacity-file", default=None, help="JSON file describing the city theatre composition")
+    p_prov.add_argument("--venue-capacity", default=None, help="Inline JSON theatre composition")
+    p_prov.add_argument("--expected-version", type=int, default=0)
+    p_prov.add_argument("--note", default="cli_city_go_live")
+    p_prov.set_defaults(handler=handle_provision_city)
+
+    p_cap = sub.add_parser("city-capacity", help="Dry-run the city go-live capacity adjudication")
+    p_cap.add_argument("--city-policy-id", required=True)
+    p_cap.add_argument("--source-policy-id", default=None)
+    p_cap.add_argument("--capacity-file", default=None)
+    p_cap.add_argument("--venue-capacity", default=None)
+    p_cap.set_defaults(handler=handle_city_capacity)
     return parser
 
 
